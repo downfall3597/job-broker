@@ -86,6 +86,13 @@ class Job:
     # Bumped each time an interruptible reclaim bounces this job back to
     # the queue, so we can see/report restart churn.
     restart_count: int = 0
+    # Trace-replay only (DESIGN.md / sim/replay.py): the scheduler itself
+    # only ever sees `estimated_minutes` for placement/fairness decisions
+    # -- these two fields let a replay driver say what *actually*
+    # happens once the job starts running, independent of the estimate.
+    # Never set by the public HTTP API.
+    actual_minutes: Optional[float] = None
+    forced_outcome: Optional[JobState] = None
 
     def gpu_hours(self) -> float:
         if self.started_at is None:

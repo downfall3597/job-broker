@@ -40,7 +40,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     started_at REAL,
     ended_at REAL,
     node_id TEXT,
-    restart_count INTEGER NOT NULL DEFAULT 0
+    restart_count INTEGER NOT NULL DEFAULT 0,
+    actual_minutes REAL,
+    forced_outcome TEXT
 );
 
 CREATE TABLE IF NOT EXISTS nodes (
@@ -110,20 +112,24 @@ class Store:
                 """
                 INSERT INTO jobs
                     (id, client_key, team, gpus, estimated_minutes, priority,
-                     state, submitted_at, started_at, ended_at, node_id, restart_count)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     state, submitted_at, started_at, ended_at, node_id,
+                     restart_count, actual_minutes, forced_outcome)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     state=excluded.state,
                     started_at=excluded.started_at,
                     ended_at=excluded.ended_at,
                     node_id=excluded.node_id,
-                    restart_count=excluded.restart_count
+                    restart_count=excluded.restart_count,
+                    actual_minutes=excluded.actual_minutes,
+                    forced_outcome=excluded.forced_outcome
                 """,
                 (
                     job.id, job.client_key, job.team, job.gpus,
                     job.estimated_minutes, job.priority.value, job.state.value,
                     job.submitted_at, job.started_at, job.ended_at, job.node_id,
-                    job.restart_count,
+                    job.restart_count, job.actual_minutes,
+                    job.forced_outcome.value if job.forced_outcome else None,
                 ),
             )
             self._conn.commit()
@@ -246,6 +252,8 @@ def _row_to_job(row: sqlite3.Row) -> Job:
         ended_at=row["ended_at"],
         node_id=row["node_id"],
         restart_count=row["restart_count"],
+        actual_minutes=row["actual_minutes"],
+        forced_outcome=JobState(row["forced_outcome"]) if row["forced_outcome"] else None,
     )
 
 

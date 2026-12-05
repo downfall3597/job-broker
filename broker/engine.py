@@ -93,6 +93,14 @@ class JobBroker:
     def _new_id(prefix: str) -> str:
         return f"{prefix}-{uuid.uuid4().hex[:10]}"
 
+    @staticmethod
+    def _run_minutes(job: Job) -> float:
+        """How long the job actually runs once started. The scheduler
+        itself never looks at this for placement/fairness decisions --
+        only `_on_job_complete`'s timer uses it -- so normal operation is
+        unaffected; only trace replay ever sets `actual_minutes`."""
+        return job.actual_minutes if job.actual_minutes is not None else job.estimated_minutes
+
     # -- restart rehydration (DESIGN.md §10) -------------------------------
     def _load(self) -> None:
         saved_time = self.store.get_meta("sim_time")
@@ -121,7 +129,7 @@ class JobBroker:
 
         for job in self.jobs.values():
             if job.state == JobState.RUNNING and job.started_at is not None:
-                due = job.started_at + job.estimated_minutes * 60.0
+                due = job.started_at + self._run_minutes(job) * 60.0
                 if due <= now:
                     # Would have completed while we were down; finish it
                     # immediately on load rather than silently losing it.
@@ -137,7 +145,14 @@ class JobBroker:
     def submit_job(
         self, client_key: str, team: str, gpus: int, estimated_minutes: float,
         priority: str = "normal",
+        actual_minutes: Optional[float] = None,
+        forced_outcome: Optional[JobState] = None,
     ) -> Job:
+        """`actual_minutes`/`forced_outcome` are trace-replay-only knobs
+        (see Job model docstring) -- the public HTTP API never sets them,
+        so a real submitter can only ever supply an estimate, never the
+        true outcome.
+        """
         if gpus not in (1, 2, 4, 8):
             raise ValueError("gpus must be one of 1, 2, 4, 8")
         existing = self.store.get_job_by_client_key(client_key)
@@ -153,6 +168,8 @@ class JobBroker:
             priority=Priority(priority),
             state=JobState.QUEUED,
             submitted_at=self.clock.now(),
+            actual_minutes=actual_minutes,
+            forced_outcome=forced_outcome,
         )
         self.jobs[job.id] = job
         self.store.save_job(job)
@@ -309,7 +326,7 @@ class JobBroker:
             job.state = JobState.RUNNING
             job.started_at = now
             self.clock.schedule_at(
-                now + job.estimated_minutes * 60.0,
+                now + self._run_minutes(job) * 60.0,
                 lambda jid=job.id: self._on_job_complete(jid),
             )
         self.store.save_job(job)
@@ -347,7 +364,7 @@ class JobBroker:
             job.started_at = now
             self.store.save_job(job)
             self.clock.schedule_at(
-                now + job.estimated_minutes * 60.0,
+                now + self._run_minutes(job) * 60.0,
                 lambda jid=job.id: self._on_job_complete(jid),
             )
         # Leftover free GPUs on this now-ready node may fit other queued
@@ -437,7 +454,7 @@ class JobBroker:
         if job is None or job.state != JobState.RUNNING:
             return
         now = self.clock.now()
-        job.state = JobState.SUCCEEDED
+        job.state = job.forced_outcome if job.forced_outcome is not None else JobState.SUCCEEDED
         job.ended_at = now
         node = self.nodes.get(job.node_id) if job.node_id else None
         if node is not None:
