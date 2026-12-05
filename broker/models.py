@@ -116,12 +116,20 @@ class Node:
     # never-ready timeout) is due. Persisted so a restart can recompute
     # the pending timer from an absolute timestamp instead of re-rolling
     # randomness (DESIGN.md §10).
+    # While READY and interruptible: reused to mean "scheduled reclaim
+    # time" once a reclaim notice has fired (see broker/engine.py).
     due_at: Optional[float] = None
     never_ready: bool = False
+    reclaim_pending: bool = False
     ready_at: Optional[float] = None       # set once actually READY
     terminated_at: Optional[float] = None
     current_team: Optional[str] = None
     free_gpus: int = 0
+    # Set when a READY node's job_ids becomes empty; cleared when a job
+    # attaches again. Drives the idle reaper (DESIGN.md §8). Deliberately
+    # separate from the cost-attribution idle *segment*, which starts
+    # ticking as soon as job_ids empties regardless of launching/ready.
+    idle_since: Optional[float] = None
     job_ids: set[str] = field(default_factory=set)
     segments: list[UsageSegment] = field(default_factory=list)
 

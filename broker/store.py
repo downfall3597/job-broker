@@ -51,10 +51,12 @@ CREATE TABLE IF NOT EXISTS nodes (
     launched_at REAL NOT NULL,
     due_at REAL,
     never_ready INTEGER NOT NULL DEFAULT 0,
+    reclaim_pending INTEGER NOT NULL DEFAULT 0,
     ready_at REAL,
     terminated_at REAL,
     current_team TEXT,
-    free_gpus INTEGER NOT NULL
+    free_gpus INTEGER NOT NULL,
+    idle_since REAL
 );
 
 CREATE TABLE IF NOT EXISTS segments (
@@ -152,22 +154,26 @@ class Store:
                 """
                 INSERT INTO nodes
                     (id, node_type, interruptible, state, launched_at, due_at,
-                     never_ready, ready_at, terminated_at, current_team, free_gpus)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     never_ready, reclaim_pending, ready_at, terminated_at,
+                     current_team, free_gpus, idle_since)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     state=excluded.state,
                     due_at=excluded.due_at,
                     never_ready=excluded.never_ready,
+                    reclaim_pending=excluded.reclaim_pending,
                     ready_at=excluded.ready_at,
                     terminated_at=excluded.terminated_at,
                     current_team=excluded.current_team,
-                    free_gpus=excluded.free_gpus
+                    free_gpus=excluded.free_gpus,
+                    idle_since=excluded.idle_since
                 """,
                 (
                     node.id, node.node_type, int(node.interruptible),
                     node.state.value, node.launched_at, node.due_at,
-                    int(node.never_ready), node.ready_at,
-                    node.terminated_at, node.current_team, node.free_gpus,
+                    int(node.never_ready), int(node.reclaim_pending),
+                    node.ready_at, node.terminated_at, node.current_team,
+                    node.free_gpus, node.idle_since,
                 ),
             )
             self._conn.commit()
@@ -252,8 +258,10 @@ def _row_to_node(row: sqlite3.Row) -> Node:
         launched_at=row["launched_at"],
         due_at=row["due_at"],
         never_ready=bool(row["never_ready"]),
+        reclaim_pending=bool(row["reclaim_pending"]),
         ready_at=row["ready_at"],
         terminated_at=row["terminated_at"],
         current_team=row["current_team"],
         free_gpus=row["free_gpus"],
+        idle_since=row["idle_since"],
     )

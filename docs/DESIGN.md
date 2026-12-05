@@ -201,7 +201,10 @@ alive at shutdown are still modeled as alive and billing, per the
 clarification ("nodes in your fake provider are still alive and billing").
 Pending timers (node-ready-at, node-timeout-at, idle-deadline) are
 recomputed from stored absolute timestamps, not re-derived from "time
-since restart," so a restart doesn't reset any clock.
+since restart," so a restart doesn't reset any clock. On load, the
+broker immediately drains any event that's already due at the restored
+clock time (e.g. a job that should have finished while the process was
+down) rather than waiting for the next external call to notice.
 
 ## 11. What's cut / simplified (time-box honesty)
 
