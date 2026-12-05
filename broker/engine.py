@@ -63,6 +63,7 @@ class JobBroker:
         idle_timeout_minutes: float = 10.0,
         fairness_window_hours: float = 24.0,
         use_interruptible_for_low: bool = True,
+        use_fairness: bool = True,
     ):
         self.store = store
         self.clock = clock
@@ -70,6 +71,10 @@ class JobBroker:
         self.idle_timeout_s = idle_timeout_minutes * 60.0
         self.fairness_window_s = fairness_window_hours * 3600.0
         self.use_interruptible_for_low = use_interruptible_for_low
+        # A/B switch for the trace-replay policy comparison (requirement
+        # 8): when False, queue order within a priority tier is plain
+        # FIFO by submission time -- no per-team consumption tie-break.
+        self.use_fairness = use_fairness
 
         self.jobs: dict[str, Job] = {}
         self.nodes: dict[str, Node] = {}
@@ -240,9 +245,12 @@ class JobBroker:
 
     def _queue_order(self, now: float) -> list[Job]:
         queued = self.list_queue()
-        teams = {j.team for j in queued}
-        scores = {t: self._team_recent_gpu_hours(t, now) for t in teams}
-        queued.sort(key=lambda j: (PRIORITY_RANK[j.priority], scores[j.team], j.submitted_at))
+        if self.use_fairness:
+            teams = {j.team for j in queued}
+            scores = {t: self._team_recent_gpu_hours(t, now) for t in teams}
+        else:
+            scores = {}  # plain FIFO within a priority tier
+        queued.sort(key=lambda j: (PRIORITY_RANK[j.priority], scores.get(j.team, 0.0), j.submitted_at))
         return queued
 
     def _alive_node_count(self) -> int:
