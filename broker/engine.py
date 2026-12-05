@@ -4,6 +4,8 @@ every decision below; this file is the mechanism, not the justification.
 """
 from __future__ import annotations
 
+import functools
+import threading
 import uuid
 from typing import Optional
 
@@ -35,6 +37,23 @@ class JobNotFound(KeyError):
     pass
 
 
+def _locked(method):
+    """Serialize all public entry points on one coarse lock.
+
+    A live server calls into the broker from several request threads
+    plus a background heartbeat (see broker/api.py); the in-memory
+    job/node dicts aren't otherwise protected. One lock around every
+    public method is a simplification appropriate to this exercise's
+    scale -- documented in docs/DESIGN.md §11 -- not a design to carry
+    into a real multi-node deployment.
+    """
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
 class JobBroker:
     def __init__(
         self,
@@ -55,6 +74,9 @@ class JobBroker:
         self.jobs: dict[str, Job] = {}
         self.nodes: dict[str, Node] = {}
         self._cooldown_until: dict[str, float] = {}  # node_type -> sim time
+        # RLock, not Lock: some public methods call other public methods
+        # (e.g. cancel_job -> get_job) and must not deadlock on themselves.
+        self._lock = threading.RLock()
 
         self._load()
         self._schedule_idle_sweep()
@@ -111,6 +133,7 @@ class JobBroker:
         self.store.set_meta("sim_time", repr(self.clock.now()))
 
     # -- public API: submission -------------------------------------------
+    @_locked
     def submit_job(
         self, client_key: str, team: str, gpus: int, estimated_minutes: float,
         priority: str = "normal",
@@ -137,12 +160,14 @@ class JobBroker:
         self._run_scheduling_pass()
         return job
 
+    @_locked
     def get_job(self, job_id: str) -> Job:
         job = self.jobs.get(job_id)
         if job is None:
             raise JobNotFound(job_id)
         return job
 
+    @_locked
     def cancel_job(self, job_id: str) -> Job:
         job = self.get_job(job_id)
         if job.state in TERMINAL_JOB_STATES:
@@ -163,16 +188,20 @@ class JobBroker:
             self._run_scheduling_pass()
         return job
 
+    @_locked
     def list_queue(self) -> list[Job]:
         return [j for j in self.jobs.values() if j.state == JobState.QUEUED and j.node_id is None]
 
+    @_locked
     def list_nodes(self) -> list[Node]:
         return list(self.nodes.values())
 
+    @_locked
     def list_jobs(self) -> list[Job]:
         return list(self.jobs.values())
 
     # -- clock-driven processing -------------------------------------------
+    @_locked
     def tick(self, until: Optional[float] = None) -> None:
         self.clock.tick(until)
         self._run_scheduling_pass()
@@ -417,6 +446,7 @@ class JobBroker:
         self._run_scheduling_pass()
 
     # -- cost report (DESIGN.md §6) -----------------------------------------
+    @_locked
     def cost_report(self, window_start: float, window_end: float) -> dict:
         per_team: dict[str, dict[str, float]] = {}
 
