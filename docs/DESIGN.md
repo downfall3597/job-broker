@@ -105,24 +105,41 @@ revisited in the trace-replay write-up with real numbers.
 
 Finance's complaint is literally "who is accountable for idle time" — so
 idle cost is **not** hidden or evenly smeared across all teams regardless
-of use. Per node:
-- Busy GPU-seconds are attributed to the team(s) that ran jobs on that
-  node, pro-rated by GPU-seconds actually used.
-- Idle GPU-seconds on a node (powered on, zero running jobs) are
-  attributed to whichever team(s) used that node at all during its
-  lifetime, **pro-rated by their share of that node's busy time** — i.e.
-  if a node is used entirely by `vision` and then sits idle before the
-  reaper kills it, `vision` eats that idle cost; if two teams shared it,
-  idle cost splits by their usage share.
-- A node that never ran any job at all (e.g. it became `ready` but was
-  immediately superseded, or billing during a launch that later turned out
-  `CapacityUnavailable`/never-ready) has its cost booked to an explicit
-  **`_unattributed` bucket**, reported separately in the cost report, never
-  silently folded into a real team's number. This bucket is exactly the
-  "who is accountable" number Finance asked for — it isolates cost caused
-  by scheduler/provider overhead rather than any team's actual usage.
-- GPU-hours in the report = `job.gpus_requested × hours_run`, per the
-  clarification, independent of node sharing.
+of use. Node cost is billed per *node* (whole machine), not per GPU, so
+the key observation — made easy by the §4 no-co-location rule — is that a
+node is occupied by exactly one team at any instant it's occupied at all.
+That makes attribution a straight timeline partition, no proportioning
+needed within a busy stretch:
+
+- A node's lifetime (`launch → terminate`) is split into contiguous
+  segments: **busy-by-team-T** (≥1 of T's jobs running) or **idle**
+  (zero jobs running, node still up and billing).
+- Each busy segment's wall-clock cost (segment seconds × node's
+  price-per-second) is billed **entirely to that segment's team** — not
+  divided by GPU count, since the whole node is reserved for that team
+  regardless of how many of its GPUs are actually in use.
+- Idle segments are attributed to the team(s) who ever had a busy segment
+  on that node, **pro-rated by each team's share of that node's total busy
+  seconds**. Example: `vision` runs on a node for 40 minutes, the node
+  then sits idle for 10 minutes before the reaper kills it — `vision`
+  eats that idle cost (100% share, only user). If `vision` used it for 30
+  min and `nlp` for 10 min (at different times, never concurrently) before
+  10 idle minutes, idle cost splits 75/25.
+- A node that **never ran any job at all** (e.g. billed for 15 minutes
+  before `CapacityUnavailable`/never-ready, or reaped before anything was
+  placed on it) has 100% of its cost booked to an explicit
+  **`_unattributed` bucket**, reported separately in the cost report,
+  never silently folded into a real team's number. This bucket is exactly
+  the "who is accountable" number Finance asked for — it isolates cost
+  caused by scheduler/provider overhead from any team's actual usage.
+- **GPU-hours** in the report is a separate, simpler metric computed
+  straight from each job, independent of node sharing or the cost split
+  above: `job.gpus_requested × hours_the_job_actually_ran`, per the
+  clarification. A team's dollar cost and its GPU-hours are reported
+  side by side but are not required to be proportional to each other —
+  that gap (e.g. a team with modest GPU-hours but high cost because it
+  tends to submit small jobs that each still trigger a node launch) is
+  itself a useful signal for Finance.
 
 ## 7. Interruptible nodes
 
