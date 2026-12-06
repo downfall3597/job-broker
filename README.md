@@ -11,6 +11,9 @@ clock — no real sleeps, no real GPUs.
 - **Trace replay results and analysis** (data cleaning, wait-time
   percentiles, fairness-vs-FIFO policy comparison):
   [`docs/TRACE_REPLAY.md`](docs/TRACE_REPLAY.md)
+- **Flow diagrams** (system shape, job/node state machines, the
+  placement decision tree, cost attribution, restart rehydration, plus
+  a one-page cheat sheet): [`docs/FLOW.md`](docs/FLOW.md)
 
 ## Setup
 
