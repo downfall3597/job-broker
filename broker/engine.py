@@ -43,9 +43,9 @@ def _locked(method):
     A live server calls into the broker from several request threads
     plus a background heartbeat (see broker/api.py); the in-memory
     job/node dicts aren't otherwise protected. One lock around every
-    public method is a simplification appropriate to this exercise's
-    scale -- documented in docs/DESIGN.md §11 -- not a design to carry
-    into a real multi-node deployment.
+    public method is a simplification appropriate to this service's
+    current scale -- documented in docs/DESIGN.md §11 -- not a design
+    to carry into a real multi-node deployment.
     """
     @functools.wraps(method)
     def wrapper(self, *args, **kwargs):
@@ -71,9 +71,9 @@ class JobBroker:
         self.idle_timeout_s = idle_timeout_minutes * 60.0
         self.fairness_window_s = fairness_window_hours * 3600.0
         self.use_interruptible_for_low = use_interruptible_for_low
-        # A/B switch for the trace-replay policy comparison (requirement
-        # 8): when False, queue order within a priority tier is plain
-        # FIFO by submission time -- no per-team consumption tie-break.
+        # A/B switch for the trace-replay policy comparison: when False,
+        # queue order within a priority tier is plain FIFO by submission
+        # time -- no per-team consumption tie-break.
         self.use_fairness = use_fairness
 
         self.jobs: dict[str, Job] = {}

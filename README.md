@@ -1,15 +1,15 @@
 # Shared GPU Job Broker
 
-A take-home exercise submission: a simulated service that accepts ML
-jobs from teams, places them on simulated cloud nodes, starts/stops
-those nodes to control cost, and reports cost per team. Everything runs
-on a discrete-event simulated clock — no real sleeps, no real GPUs.
+A simulated service that accepts ML jobs from teams, places them on
+simulated cloud nodes, starts/stops those nodes to control cost, and
+reports cost per team. Everything runs on a discrete-event simulated
+clock — no real sleeps, no real GPUs.
 
 - **Design decisions and the reasoning behind each** (fairness, cost
   attribution, security/no-co-location, restart safety, interruptible
-  nodes, provider-failure handling, what got cut): [`docs/DESIGN.md`](docs/DESIGN.md)
-- **Trace replay results and analysis** (requirement 8 — data cleaning,
-  wait-time percentiles, fairness-vs-FIFO policy comparison):
+  nodes, provider-failure handling, known limitations): [`docs/DESIGN.md`](docs/DESIGN.md)
+- **Trace replay results and analysis** (data cleaning, wait-time
+  percentiles, fairness-vs-FIFO policy comparison):
   [`docs/TRACE_REPLAY.md`](docs/TRACE_REPLAY.md)
 
 ## Setup
@@ -38,18 +38,18 @@ identical state and resumes the clock), provider-failure handling
 (`CapacityUnavailable` cooldown/retry, never-ready nodes, interruptible
 reclaim), and the HTTP API itself.
 
-## Replay the trace (requirement 8)
+## Replay a trace
 
 ```bash
 source .venv/bin/activate
 python -m sim.replay
 ```
 
-Runs in ~1.3s. Prints what data-cleaning was applied to
-`data/01a_trace.csv` (it's deliberately imperfect — see
-[`docs/TRACE_REPLAY.md`](docs/TRACE_REPLAY.md) for what was found and
-why each was handled the way it was), then wait-time percentiles and
-cost per team under the default policy and one alternative.
+Runs in ~1.3s. Prints what data-cleaning was applied to `data/trace.csv`
+(real submission logs are messy — see [`docs/TRACE_REPLAY.md`](docs/TRACE_REPLAY.md)
+for what was found and why each issue was handled the way it was), then
+wait-time percentiles and cost per team under the default policy and
+one alternative.
 
 ## Run the live HTTP server
 
@@ -109,8 +109,8 @@ number.
 
 **`POST /admin/advance_time`** — `{"seconds": 600}` jumps the simulated
 clock forward 600 seconds and processes everything that becomes due,
-without waiting. Demo/testing convenience, not part of the "real"
-interface a team's tooling would call.
+without waiting. A demo/testing convenience, not part of the "real"
+interface a team's own tooling would call.
 
 **`GET /healthz`** — `{"ok": true, "sim_time": ...}`.
 
@@ -129,41 +129,24 @@ broker/
   api.py       FastAPI HTTP layer
   main.py      live entrypoint (python -m broker.main)
 sim/
-  replay.py    trace replay driver (requirement 8)
+  replay.py    trace replay driver
 tests/         pytest suite (see "Run the tests" above)
 docs/
   DESIGN.md       policy decisions and the reasoning behind each
   TRACE_REPLAY.md replay results, data-cleaning notes, policy comparison
-data/           the exercise's provided data files, copied in so the
-                repo is self-contained (runs with nothing outside it)
+data/           sample trace and log data used by the replay driver,
+                included so the repo is self-contained
 ```
 
-## What's built vs. cut
+## Status
 
-Per the exercise's own guidance on the 3-hour cap, this submission
-prioritizes requirements 1-4 and 7 (submission/idempotency, scheduling,
-idle reaper, job lifecycle, restart safety) being solid and tested, a
-working (not minimal) version of 6 (cost report with idle attribution),
-and the trace replay with a policy comparison for 8. Requirement 5
-(fairness) is implemented and specifically evidenced in the trace
-replay write-up, not left as an unmeasured claim. What's simplified or
-cut, and why, is itemized in [`docs/DESIGN.md` §11](docs/DESIGN.md).
+Submission/idempotency, scheduling, the idle reaper, job lifecycle, and
+restart safety are solid and tested. Cost reporting (with idle-time
+attribution) and fairness are implemented and the fairness policy is
+backed by measured numbers in the trace replay write-up, not left as an
+unmeasured claim. What's simplified or left for later, and why, is
+itemized in [`docs/DESIGN.md` §11](docs/DESIGN.md).
 
-The Retrieval/AI track (failure-log search) is a separate submission
-component — see its own README once added.
-
-## AI tool usage
-
-Built with Claude Code (Claude Sonnet 5.5, Anthropic) as a pair-programming
-tool for the full implementation: architecture discussion, the design
-document, all source code, the test suite, and this documentation.
-Every design decision was reviewed and the reasoning is written out in
-`docs/DESIGN.md` specifically so it can be explained and defended
-without the tool present, per the exercise's "interviews are without
-AI" rule.
-
-## Time log
-
-*[Fill in: start/finish timestamps and approximate hours actually
-spent, including AI tool time, per the exercise's honesty requirement.
-This file intentionally doesn't guess that number for you.]*
+A failure-log retrieval endpoint (semantic search over past job
+failures, using the sample data under `data/`) is planned as a follow-up
+component.

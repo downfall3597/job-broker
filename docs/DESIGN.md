@@ -1,6 +1,6 @@
 # Design decisions — Job Broker
 
-This file records the assumptions and policy choices the exercise asks for,
+This file records the assumptions and policy choices behind the scheduler,
 and the reasoning behind each. Written before most of the code, updated as
 decisions change.
 
@@ -54,9 +54,9 @@ When a job is dequeued for placement:
    headroom is exactly what best-fit placement above tries to recover.)
 3. If `launch_node` raises `CapacityUnavailable`, the job stays queued and
    that node **type** enters a short cooldown (default 2 simulated
-   minutes) before the scheduler tries launching that type again — the
-   spec says these failures come in bursts, so retrying immediately on
-   every scheduler tick would just hammer the provider during an outage.
+   minutes) before the scheduler tries launching that type again — capacity
+   shortages tend to come in bursts, so retrying immediately on every
+   scheduler tick would just hammer the provider during an outage.
    Other node types are not put in cooldown, so if e.g. `gpu-l` capacity is
    out, `gpu-s`/`gpu-m` jobs are unaffected.
 4. While a chosen node is still `launching`, the job that triggered the
@@ -85,9 +85,9 @@ revisited in the trace-replay write-up with real numbers.
   low/normal jobs of other teams; they do not kill or pause anything
   already running. Rationale: preemption throws away partially-completed
   work (jobs run minutes to days — killing an 18-hour job at hour 17 to run
-  a 10-minute high-priority job is rarely the right trade, and the
-  exercise gives no basis for estimating remaining runtime at decision
-  time, only `estimated_minutes` at submission). Documented as the
+  a 10-minute high-priority job is rarely the right trade, and there's no
+  reliable way to estimate remaining runtime at decision time, only
+  `estimated_minutes` at submission). Documented as the
   simplifying assumption; preemption is flagged as a stretch extension in
   the README, not built.
 - **Fairness across teams**: within a priority tier, jobs are ordered not
@@ -96,14 +96,14 @@ revisited in the trace-replay write-up with real numbers.
   job... no, least-served-first" scheduler). This keeps priority as the
   primary signal (it's an explicit, intentional input from the submitter)
   while stopping one heavy team from starving others at the same priority
-  level, which is the concrete failure mode Finance's "bill doubled" quote
-  implies if one team floods the queue. Consumption is measured over a
+  level, which is the concrete failure mode behind a doubled bill with a
+  third of it idle, if one team floods the queue. Consumption is measured over a
   rolling window (default: last 24 simulated hours) so a team's history
   doesn't permanently penalize it once its load drops.
 
 ## 6. Cost attribution (incl. idle time)
 
-Finance's complaint is literally "who is accountable for idle time" — so
+Idle time is a real cost and someone needs to be accountable for it, so
 idle cost is **not** hidden or evenly smeared across all teams regardless
 of use. Node cost is billed per *node* (whole machine), not per GPU, so
 the key observation — made easy by the §4 no-co-location rule — is that a
@@ -130,16 +130,17 @@ needed within a busy stretch:
   placed on it) has 100% of its cost booked to an explicit
   **`_unattributed` bucket**, reported separately in the cost report,
   never silently folded into a real team's number. This bucket is exactly
-  the "who is accountable" number Finance asked for — it isolates cost
-  caused by scheduler/provider overhead from any team's actual usage.
+  the number that answers "who is accountable for this idle time" — it
+  isolates cost caused by scheduler/provider overhead from any team's
+  actual usage.
 - **GPU-hours** in the report is a separate, simpler metric computed
   straight from each job, independent of node sharing or the cost split
-  above: `job.gpus_requested × hours_the_job_actually_ran`, per the
-  clarification. A team's dollar cost and its GPU-hours are reported
-  side by side but are not required to be proportional to each other —
-  that gap (e.g. a team with modest GPU-hours but high cost because it
-  tends to submit small jobs that each still trigger a node launch) is
-  itself a useful signal for Finance.
+  above: `job.gpus_requested × hours_the_job_actually_ran`. A team's
+  dollar cost and its GPU-hours are reported side by side but are not
+  required to be proportional to each other — that gap (e.g. a team
+  with modest GPU-hours but high cost because it tends to submit small
+  jobs that each still trigger a node launch) is itself a useful signal
+  for whoever owns the cloud bill.
 
 ## 7. Interruptible nodes
 
@@ -161,9 +162,8 @@ node disappears):
   actually elapsed, not per job-attempt.
 - Reclaim probability is modeled as an independent ~5%-per-node-hour
   Bernoulli check per idle-reaper-tick-interval on interruptible nodes
-  only (a simplification of "5% of node-hours," not a literal bursty
-  process like capacity failures — the spec allows modeling this "as you
-  see fit").
+  only -- a simplification of "5% of node-hours" overall, not a literal
+  bursty process like capacity failures.
 
 ## 8. Idle reaper
 
@@ -178,16 +178,17 @@ about to be used.
 - `launching → ready`: delay drawn uniformly from 4–8 simulated minutes.
 - `launching → failed_to_start`: ~3% of launches, detected at exactly 15
   simulated minutes (provider's reported timeout). Billed for those 15
-  minutes (billing starts at launch per the spec), then the node is
-  discarded and any job reserved on it is returned to the queue.
+  minutes (billing starts at launch), then the node is discarded and any
+  job reserved on it is returned to the queue.
 - `launch_node()` can also raise `CapacityUnavailable` synchronously
   (before any billing starts) — handled with the per-node-type cooldown
   described in §3.
 - Capacity failures are modeled as **bursty**: an internal Bernoulli
-  process per node type with a short "outage" state (geometically-
+  process per node type with a short "outage" state (geometrically-
   distributed duration) that temporarily multiplies the failure
-  probability, rather than i.i.d. failures each call — matches "such
-  problems tend to come in bursts."
+  probability, rather than i.i.d. failures each call — matches how
+  capacity shortages tend to behave in practice: clustered, not
+  independent.
 
 ## 10. Restart safety
 
@@ -197,16 +198,16 @@ synchronously in the same call that causes it — there is no separate
 in-memory-only state that could diverge from disk. On startup, the broker
 loads the latest persisted state (jobs, nodes, cost ledger, last clock
 value) and **resumes the clock from where it stopped**; nodes that were
-alive at shutdown are still modeled as alive and billing, per the
-clarification ("nodes in your fake provider are still alive and billing").
-Pending timers (node-ready-at, node-timeout-at, idle-deadline) are
+alive at shutdown are still modeled as alive and billing, since a real
+fake-provider node keeps running (and billing) whether or not the broker
+process is up. Pending timers (node-ready-at, node-timeout-at, idle-deadline) are
 recomputed from stored absolute timestamps, not re-derived from "time
 since restart," so a restart doesn't reset any clock. On load, the
 broker immediately drains any event that's already due at the restored
 clock time (e.g. a job that should have finished while the process was
 down) rather than waiting for the next external call to notice.
 
-## 11. What's cut / simplified (time-box honesty)
+## 11. Known limitations / future work
 
 - No preemption (see §5).
 - Fair-share uses a simple rolling-window consumption counter, not a

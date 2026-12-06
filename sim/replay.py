@@ -1,11 +1,11 @@
-"""Replay 01a_trace.csv through the simulator (requirement 8).
+"""Replay trace.csv through the simulator.
 
 Usage:
-    python -m sim.replay [--trace data/01a_trace.csv] [--seed 20250303]
+    python -m sim.replay [--trace data/trace.csv] [--seed 20250303]
 
 Prints, for the default policy and one alternative:
-  - what data-cleaning was applied to the trace and why (the exercise
-    says the data is "deliberately imperfect" and asks us to decide)
+  - what data-cleaning was applied to the trace and why (real submission
+    logs are messy -- see docs/TRACE_REPLAY.md for the full breakdown)
   - wait-time percentiles (p50/p90/p99) per team
   - total cost and cost per team
   - a short comparison between the two scheduling policies
@@ -70,8 +70,7 @@ def load_trace(path: str) -> tuple[list[TraceRow], dict[str, int]]:
     """Load and clean the trace. Returns (rows sorted by submitted_at,
     a dict of cleaning-step -> count for the printed report).
 
-    Problems found in this trace and what we do about them (the exercise
-    explicitly asks us to decide and say how):
+    Problems found in this trace and what we do about them:
 
     1. ~15 rows are not in submitted_at order (a few are minutes to
        hours earlier than the row before them -- looks like log lines
@@ -81,9 +80,8 @@ def load_trace(path: str) -> tuple[list[TraceRow], dict[str, int]]:
        submitted_at before replay.
     2. 15 rows carry an explicit non-UTC offset (e.g. `-07:00`,
        `+01:00`) rather than `Z`. These are parsed as the offset they
-       state and converted to UTC, per the spec's "UTC unless stated."
-       A naive parser that only understood `Z` would silently
-       mis-order these.
+       state and converted to UTC. A naive parser that only understood
+       `Z` would silently mis-order these.
     3. Two rows request an invalid GPU count (3 and 16 -- no such node
        exists; the catalogue only has 1/4/8-GPU nodes and jobs are only
        ever supposed to ask for 1/2/4/8). We round up to the nearest
@@ -247,7 +245,7 @@ def print_report(title: str, summary: dict) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--trace", default="data/01a_trace.csv")
+    parser.add_argument("--trace", default="data/trace.csv")
     parser.add_argument("--seed", type=int, default=20250303)
     args = parser.parse_args()
 

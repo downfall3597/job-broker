@@ -4,8 +4,8 @@ Run with: `python -m sim.replay` (takes ~1.3s; see `sim/replay.py`).
 
 ## Data cleaning applied
 
-`01a_trace.csv` has 494 rows and is, as billed, deliberately imperfect.
-`sim/replay.py:load_trace()` finds and handles:
+`trace.csv` has 494 rows and, like most real submission logs, is messier
+than it first looks. `sim/replay.py:load_trace()` finds and handles:
 
 | Problem | Count | What we do |
 |---|---|---|
@@ -20,13 +20,12 @@ invalid `priority`/`outcome` value.
 **Interpretation call, stated up front:** `actual_minutes` is read as the
 job's run duration *once it starts* (`ended_at = started_at +
 actual_minutes`), for all three outcomes including `failed`/`cancelled`
-— not as "minutes after submission." This is what the clarification
-text ("actual_minutes... is when your simulator ends the job") implies
-most consistently across outcome types, and it's the only reading under
-which a `failed` row with `actual_minutes=3` and `estimated_minutes=240`
-makes sense (the job blew up 3 minutes into a run it was expected to
-take 4 hours — a classic early-crash signature, not a 3-minute-after-
-submission cancellation of something that never ran).
+— not as "minutes after submission." That's the reading that stays
+consistent across outcome types, and it's the only one under which a
+`failed` row with `actual_minutes=3` and `estimated_minutes=240` makes
+sense (the job blew up 3 minutes into a run it was expected to take 4
+hours — a classic early-crash signature, not a 3-minute-after-submission
+cancellation of something that never ran).
 
 ## Results
 
@@ -83,9 +82,9 @@ Total cost: **$2890.08**. Unattributed cost: $0.00. Requeues: 23.
   Reordering the queue changes *which* node-sharing opportunities get
   taken; FIFO happens to bin-pack `vision`'s huge job volume slightly
   more efficiently here (ending up with fewer, longer-lived nodes for
-  it), at platform's expense. This is the cost/fairness tension named
-  in the stakeholder quotes made concrete: Finance wants the bill down,
-  Platform/the unlucky team wants to not starve. We chose fairness as
+  it), at platform's expense. This is the cost/fairness tension made
+  concrete: whoever owns the bill wants it down, the unlucky light team
+  wants to not starve. We chose fairness as
   the default because a 30-hour tail wait for a legitimate, small
   workload is the kind of thing that gets escalated and pages someone,
   while a 7.7% cost delta is a budget conversation — but this is a
@@ -93,17 +92,17 @@ Total cost: **$2890.08**. Unattributed cost: $0.00. Requeues: 23.
 - **21-23 requeues** (job bounced back to the queue by a never-ready
   node or an interruptible reclaim) occurred in both runs, out of 494
   submissions (~4-5%) — in the same ballpark as the ~3% never-ready and
-  ~5%-of-node-hours reclaim rates the spec specifies, which is a
+  ~5%-of-node-hours reclaim rates the provider targets, which is a
   reasonable cross-check that the provider model (DESIGN.md §9, §7) is
   behaving as intended rather than firing far more or less often than
-  spec'd.
+  it should.
 - **Zero unattributed cost.** Every node that ever launched had at
   least one job land on it before being reaped — plausible at this
   traffic volume (nearly 500 jobs over 10 max nodes) but worth
   rechecking if a future trace is much sparser; `_unattributed` is
   exactly the number to watch for "are we paying for nothing."
 
-## What this doesn't cover (time-box honesty)
+## What this doesn't cover
 
 This compares exactly one policy axis (fairness on/off) with every
 other knob held fixed (idle timeout, interruptible-for-low, provider

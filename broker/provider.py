@@ -1,6 +1,6 @@
 """Fake cloud provider.
 
-Implements the behaviours the exercise spec asks for:
+Implements the cloud provider's documented behaviour:
 - launch_node(type) can raise CapacityUnavailable, and such failures come
   in bursts rather than being independent per call (modelled as a simple
   on/off "outage" state per node type, geometrically-distributed length).
