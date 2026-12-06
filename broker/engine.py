@@ -196,6 +196,7 @@ class JobBroker:
             return job
         now = self.clock.now()
         was_running = job.state == JobState.RUNNING
+        had_node = job.node_id is not None  # captured before detach clears it
         job.state = JobState.CANCELLED
         job.ended_at = now
         if job.started_at is None:
@@ -206,7 +207,7 @@ class JobBroker:
                 self._detach_job_from_node(job, node, now)
         self.store.save_job(job)
         self._persist_clock()
-        if was_running or job.node_id:
+        if was_running or had_node:
             self._run_scheduling_pass()
         return job
 
@@ -275,12 +276,18 @@ class JobBroker:
             self._attach_job_to_node(job, node, now)
             return True
 
-        # 2. a node still LAUNCHING but already earmarked for this team,
-        #    with enough capacity reserved alongside it (co-reservation).
+        # 2. a node still LAUNCHING, either already earmarked for this
+        #    team (co-reservation) or abandoned (every job that was
+        #    reserved on it got cancelled before it became ready, so
+        #    current_team reset to None -- it's up for grabs, same as an
+        #    idle READY node is in case 1 above. Without the `None`
+        #    branch here, an abandoned launching node would sit booting
+        #    and billing for nobody until it idle-times-out, while the
+        #    scheduler launches a fresh, redundant node instead.
         launching_candidates = [
             n for n in self.nodes.values()
             if n.state == NodeState.LAUNCHING
-            and n.current_team == job.team
+            and n.current_team in (None, job.team)
             and n.free_gpus >= job.gpus
         ]
         if launching_candidates:

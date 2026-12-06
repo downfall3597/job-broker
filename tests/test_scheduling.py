@@ -55,6 +55,45 @@ def test_max_ten_nodes_alive_at_once(broker):
     assert overflow.node_id is None
 
 
+def test_abandoned_launching_node_can_be_claimed_by_a_different_team(broker):
+    """Regression test: if every job reserved on a still-LAUNCHING node
+    gets cancelled before it becomes ready, that node's current_team
+    resets to None (abandoned) -- it must then be claimable by *any*
+    team's queued job, the same way an idle READY node already is, not
+    left to boot and bill for nobody until it idle-times-out."""
+    for i in range(10):
+        broker.submit_job(f"k{i}", f"team{i}", 8, 1000, "normal")
+    node0_id = broker.get_job(broker.list_jobs()[0].id).node_id
+    filler0 = next(j for j in broker.list_jobs() if j.node_id == node0_id)
+
+    broker.cancel_job(filler0.id)
+    assert broker.nodes[node0_id].current_team is None
+    assert broker.nodes[node0_id].state == NodeState.LAUNCHING  # still alive, not reaped
+
+    claimant = broker.submit_job("k-new-team", "team-new", 8, 1000, "normal")
+    assert claimant.node_id == node0_id  # reused the abandoned node
+    assert len(broker.nodes) == MAX_NODES_ALIVE  # no redundant 11th node launched
+
+
+def test_cancelling_a_reserved_job_immediately_frees_capacity_for_the_queue(broker):
+    """Regression test: cancelling a job that was only *reserved* on a
+    still-LAUNCHING node (never actually running) must trigger a
+    scheduling pass right away -- a job stuck in the queue purely for
+    lack of capacity must get placed in the same cancel_job() call that
+    frees that capacity, with no separate tick/submit needed to notice."""
+    for i in range(10):
+        broker.submit_job(f"k{i}", f"team{i}", 8, 1000, "normal")
+    stuck = broker.submit_job("k-stuck", "team-stuck", 8, 1000, "normal")
+    assert stuck.state == JobState.QUEUED and stuck.node_id is None
+
+    filler0 = next(j for j in broker.list_jobs() if j.team == "team0")
+    node0_id = filler0.node_id
+    broker.cancel_job(filler0.id)  # no tick, no further submit in between
+
+    assert broker.get_job(stuck.id).node_id == node0_id
+    assert broker.get_job(stuck.id).state == JobState.QUEUED  # reserved, awaiting ready
+
+
 def test_idle_node_is_reaped_after_timeout(broker):
     job = broker.submit_job("k1", "vision", 1, 5, "normal")
     broker.tick(until=600)
