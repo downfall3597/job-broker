@@ -31,13 +31,8 @@ def is_available() -> bool:
     return _IMPORT_ERROR is None
 
 
-def _cosine(a: list[float], b: list[float]) -> float:
-    dot = sum(x * y for x, y in zip(a, b))
-    na = math.sqrt(sum(x * x for x in a))
-    nb = math.sqrt(sum(y * y for y in b))
-    if na == 0 or nb == 0:
-        return 0.0
-    return dot / (na * nb)
+def vector_norm(vec: list[float]) -> float:
+    return math.sqrt(sum(x * x for x in vec))
 
 
 class BiEncoder:
@@ -65,16 +60,36 @@ class BiEncoder:
         return [v.tolist() for v in vectors]
 
     def rank(
-        self, query: str, doc_ids: list[str], doc_embeddings: list[list[float]]
+        self,
+        query: str,
+        doc_ids: list[str],
+        doc_embeddings: list[list[float]],
+        doc_norms: list[float] | None = None,
     ) -> list[tuple[str, float]]:
         """``doc_embeddings`` must already be precomputed (one call to
         ``encode`` over the whole corpus, done once at index-build time) --
         re-embedding every document on every query would defeat the point
-        of a bi-encoder."""
+        of a bi-encoder.
+
+        ``doc_norms`` lets a caller that holds a fixed, never-changing
+        ``doc_embeddings`` (e.g. ``FailureLogRetriever``) pass in each
+        document's precomputed L2 norm once, instead of this method
+        recomputing all of them from scratch on every single query --
+        those norms never change between queries. If omitted, they're
+        computed here (still only once per call, not once per document
+        pair as a naive per-pair cosine helper would)."""
         (query_vec,) = self.encode([query])
-        scored = [
-            (doc_id, _cosine(query_vec, vec))
-            for doc_id, vec in zip(doc_ids, doc_embeddings)
-        ]
+        query_norm = vector_norm(query_vec)
+        if doc_norms is None:
+            doc_norms = [vector_norm(vec) for vec in doc_embeddings]
+
+        scored = []
+        for doc_id, vec, doc_norm in zip(doc_ids, doc_embeddings, doc_norms):
+            if query_norm == 0 or doc_norm == 0:
+                sim = 0.0
+            else:
+                dot = sum(x * y for x, y in zip(query_vec, vec))
+                sim = dot / (query_norm * doc_norm)
+            scored.append((doc_id, sim))
         scored.sort(key=lambda pair: (-pair[1], pair[0]))
         return scored
