@@ -21,6 +21,35 @@ def test_restart_preserves_running_job_and_resumes_clock(make_broker, db_path):
     assert node.state == NodeState.READY
 
 
+def test_restart_while_node_still_launching_does_not_strand_the_reserved_job(
+    make_broker, db_path
+):
+    """Regression test: a job reserved on a node that is still LAUNCHING
+    (not yet RUNNING) at restart must still start once that node becomes
+    ready -- it must not be silently dropped (store._job_ids_on_node has
+    to pick up 'queued but reserved here' jobs, not just 'running' ones)."""
+    b1 = make_broker(path=db_path)
+    job = b1.submit_job("k1", "vision", 1, 10, "normal")
+    # Deliberately do NOT tick -- the node is still LAUNCHING and the job
+    # is QUEUED-but-reserved on it when we "restart".
+    assert b1.get_job(job.id).state == JobState.QUEUED
+    node_id = b1.get_job(job.id).node_id
+    assert node_id is not None
+    assert b1.nodes[node_id].state == NodeState.LAUNCHING
+
+    b2 = make_broker(path=db_path)
+    assert b2.nodes[node_id].job_ids == {job.id}  # reservation must survive
+
+    b2.tick(until=600)  # past the node's ready delay
+    restored = b2.get_job(job.id)
+    assert restored.state == JobState.RUNNING
+    assert restored in b2.list_jobs()
+    assert job.id not in [j.id for j in b2.list_queue()]  # correctly placed, not stuck
+
+    b2.tick(until=600 + 10 * 60 + 1)  # past its 10-minute run
+    assert b2.get_job(job.id).state == JobState.SUCCEEDED
+
+
 def test_restart_still_completes_a_job_whose_deadline_already_passed(make_broker, db_path):
     """If the persisted sim_time is already past a running job's
     completion time -- e.g. the process died right after a tick that

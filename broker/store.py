@@ -194,9 +194,15 @@ class Store:
         return nodes
 
     def _job_ids_on_node(self, node_id: str) -> set[str]:
+        # 'queued' here means "reserved on a still-LAUNCHING node, not
+        # started yet" (see Node.job_ids in models.py) -- not a job
+        # sitting unplaced in the general queue. A job only ever has
+        # node_id set while it's attached (reserved or running); it's
+        # cleared on completion/cancellation (engine._detach_job_from_node),
+        # so this can't accidentally pick up a terminal job.
         with self._lock:
             rows = self._conn.execute(
-                "SELECT id FROM jobs WHERE node_id=? AND state='running'",
+                "SELECT id FROM jobs WHERE node_id=? AND state IN ('queued', 'running')",
                 (node_id,),
             ).fetchall()
         return {r["id"] for r in rows}
