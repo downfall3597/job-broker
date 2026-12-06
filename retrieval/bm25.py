@@ -65,7 +65,14 @@ class BM25Index:
         )
 
     def score(self, query: str, doc_index: int) -> float:
-        query_terms = tokenize(query)
+        """Public single-document scoring entry point. Tokenizes ``query``
+        itself, so this is the right thing to call standalone (e.g. the
+        docs' "inspect bm25.score directly" debugging path) -- ``rank()``
+        below tokenizes once and calls ``_score_terms`` instead, to avoid
+        re-tokenizing the same query string once per document."""
+        return self._score_terms(tokenize(query), doc_index)
+
+    def _score_terms(self, query_terms: list[str], doc_index: int) -> float:
         freqs = self.doc_freqs[doc_index]
         doc_len = self.doc_lengths[doc_index]
         total = 0.0
@@ -83,6 +90,10 @@ class BM25Index:
         (ties broken by doc_id for determinism). Includes zero-score docs
         so this is a total ranking, not just the matches -- callers that
         only want matches should filter on score > 0 themselves."""
-        scored = [(doc_id, self.score(query, i)) for i, doc_id in enumerate(self.doc_ids)]
+        query_terms = tokenize(query)
+        scored = [
+            (doc_id, self._score_terms(query_terms, i))
+            for i, doc_id in enumerate(self.doc_ids)
+        ]
         scored.sort(key=lambda pair: (-pair[1], pair[0]))
         return scored

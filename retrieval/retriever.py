@@ -18,7 +18,7 @@ from pathlib import Path
 from retrieval.bm25 import BM25Index
 from retrieval import bi_encoder as bi_encoder_module
 from retrieval import cross_encoder as cross_encoder_module
-from retrieval.bi_encoder import BiEncoder
+from retrieval.bi_encoder import BiEncoder, vector_norm
 from retrieval.cross_encoder import CrossEncoderRanker
 from retrieval.strategies import fuse_two, merge_reranked_shortlist, shortlist_for_rerank
 
@@ -61,7 +61,17 @@ class FailureLogRetriever:
 
         self._bi_encoder: BiEncoder | None = None
         self._doc_embeddings: list[list[float]] | None = None
+        self._doc_norms: list[float] | None = None
         self._cross_encoder: CrossEncoderRanker | None = None
+
+        # Single-slot cache: a ``/search`` request computes a bi-encoder
+        # ranking in ``rank()`` (strategies a/c) and then, separately, in
+        # ``is_confident_match()`` -- both calls pass the exact same query
+        # string, so without this they'd run the same model forward pass
+        # twice per request. Keyed by query text; a new query just misses
+        # and overwrites it.
+        self._bi_rank_cache_query: str | None = None
+        self._bi_rank_cache_result: list[tuple[str, float]] | None = None
 
     @property
     def models_available(self) -> bool:
@@ -74,6 +84,10 @@ class FailureLogRetriever:
             self._doc_embeddings = self._bi_encoder.encode(
                 [self.docs[doc_id]["log"] for doc_id in self.doc_ids]
             )
+            # Document embeddings never change after this point, so their
+            # norms are computed once here rather than recomputed from
+            # scratch inside every single call to _bi_rank.
+            self._doc_norms = [vector_norm(vec) for vec in self._doc_embeddings]
         return self._bi_encoder
 
     def _ensure_cross_encoder(self) -> CrossEncoderRanker:
@@ -85,8 +99,13 @@ class FailureLogRetriever:
         return [doc_id for doc_id, _ in self.bm25.rank(query)]
 
     def _bi_rank(self, query: str) -> list[tuple[str, float]]:
+        if query == self._bi_rank_cache_query and self._bi_rank_cache_result is not None:
+            return self._bi_rank_cache_result
         encoder = self._ensure_bi_encoder()
-        return encoder.rank(query, self.doc_ids, self._doc_embeddings)
+        result = encoder.rank(query, self.doc_ids, self._doc_embeddings, self._doc_norms)
+        self._bi_rank_cache_query = query
+        self._bi_rank_cache_result = result
+        return result
 
     def _bi_ids(self, query: str) -> list[str]:
         return [doc_id for doc_id, _ in self._bi_rank(query)]
